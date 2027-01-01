@@ -21,7 +21,7 @@ import {
   shoppingListToCsv,
   type WaMessageScope,
 } from '../utils/exportAndSchedule';
-import { formatStockWithUnit } from '../utils/inventoryLogic';
+import { formatCurrency, formatStockWithUnit } from '../utils/inventoryLogic';
 import { SlideOver } from './SlideOver';
 
 const WA_PHONE_STORAGE_KEY = 'lib_opname_wa_phone_v1';
@@ -100,7 +100,7 @@ export function ShareExportModal({
   const handleDownloadFullCsv = () => {
     const dateTag = new Date().toISOString().slice(0, 10);
     const filename = `LIB-opname-semua-bahan-${dateTag}.csv`;
-    downloadCsvFile(ingredientsToCsv(ingredients), filename);
+    downloadCsvFile(ingredientsToCsv(ingredients, transactions), filename);
     onToast({
       variant: 'success',
       title: 'CSV Opname berhasil diunduh',
@@ -227,6 +227,15 @@ export function ShareExportModal({
               </p>
               <p className="text-[11px] font-medium text-slate-600 dark:text-zinc-400">Cek Fisik</p>
             </div>
+          </div>
+
+          <div className="flex items-center justify-between gap-2 rounded-xl bg-white/90 dark:bg-zinc-900/90 border border-emerald-200/70 dark:border-emerald-900/50 px-3.5 py-2.5 text-xs">
+            <span className="font-medium text-slate-600 dark:text-zinc-400">
+              Estimasi Total Belanja (Habis + Menipis)
+            </span>
+            <span className="text-sm font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+              {formatCurrency(shopping.totalEstimatedCostIdr)}
+            </span>
           </div>
         </section>
 
@@ -390,8 +399,11 @@ export function ShareExportModal({
                     <p className="font-semibold text-slate-900 dark:text-zinc-100 truncate">
                       {entry.ingredient.name}
                     </p>
-                    <p className="text-[11px] text-slate-500 dark:text-zinc-400 truncate">
+                    <p className="text-[11px] text-slate-500 dark:text-zinc-400 truncate tabular-nums">
                       {entry.reason}
+                      {entry.ingredient.unitCost > 0
+                        ? ` · ${formatCurrency(entry.ingredient.unitCost)}/${entry.ingredient.unit}`
+                        : ''}
                     </p>
                   </div>
                   <div className="text-right shrink-0">
@@ -413,6 +425,7 @@ export function ShareExportModal({
                     {entry.status !== 'perlu_cek' && (
                       <p className="text-[11px] text-slate-600 dark:text-zinc-400 mt-0.5 tabular-nums">
                         Beli {formatStockWithUnit(entry.suggestedOrderQty, entry.ingredient.unit)}
+                        {entry.estimatedCostIdr > 0 ? ` · ${formatCurrency(entry.estimatedCostIdr)}` : ''}
                       </p>
                     )}
                   </div>

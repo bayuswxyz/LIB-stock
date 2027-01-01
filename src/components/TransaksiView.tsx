@@ -1,15 +1,19 @@
 import { useMemo, useState } from 'react';
-import { Download, Plus, Search, X } from 'lucide-react';
+import { ArrowDownLeft, ArrowUpRight, Calendar, Download, Search, X } from 'lucide-react';
 import type { Transaction, TransactionType } from '../types/inventory';
 import {
+  filterTransactionsByDateRange,
   formatCurrency,
+  formatDateTimeId,
   formatRelativeTime,
   formatStockWithUnit,
+  toDateInputValue,
   transactionsToCsv,
 } from '../utils/inventoryLogic';
 import { TransactionTypeBadge } from './StatusBadge';
 
 type TxFilter = 'semua' | TransactionType;
+type DatePreset = 'semua' | 'hari_ini' | '7_hari' | '30_hari' | 'kustom';
 
 interface TransaksiViewProps {
   transactions: Transaction[];
@@ -24,6 +28,37 @@ export function TransaksiView({
 }: TransaksiViewProps) {
   const [filter, setFilter] = useState<TxFilter>('semua');
   const [search, setSearch] = useState('');
+  const [datePreset, setDatePreset] = useState<DatePreset>('semua');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+
+  const applyDatePreset = (preset: DatePreset) => {
+    setDatePreset(preset);
+    const today = new Date();
+    const todayStr = toDateInputValue(today);
+    if (preset === 'semua') {
+      setFromDate('');
+      setToDate('');
+    } else if (preset === 'hari_ini') {
+      setFromDate(todayStr);
+      setToDate(todayStr);
+    } else if (preset === '7_hari') {
+      const start = new Date(today);
+      start.setDate(today.getDate() - 6);
+      setFromDate(toDateInputValue(start));
+      setToDate(todayStr);
+    } else if (preset === '30_hari') {
+      const start = new Date(today);
+      start.setDate(today.getDate() - 29);
+      setFromDate(toDateInputValue(start));
+      setToDate(todayStr);
+    }
+  };
+
+  const dateFiltered = useMemo(
+    () => filterTransactionsByDateRange(transactions, fromDate, toDate),
+    [transactions, fromDate, toDate]
+  );
 
   const stats = useMemo(() => {
     let masukVal = 0;
@@ -31,14 +66,14 @@ export function TransaksiView({
     let wasteVal = 0;
     let adjustCount = 0;
     const counts: Record<TxFilter, number> = {
-      semua: transactions.length,
+      semua: dateFiltered.length,
       masuk: 0,
       keluar: 0,
       waste: 0,
       penyesuaian: 0,
     };
 
-    for (const tx of transactions) {
+    for (const tx of dateFiltered) {
       counts[tx.type] += 1;
       if (tx.type === 'masuk') masukVal += tx.valueIdr;
       else if (tx.type === 'keluar') keluarVal += tx.valueIdr;
@@ -47,11 +82,11 @@ export function TransaksiView({
     }
 
     return { masukVal, keluarVal, wasteVal, adjustCount, counts };
-  }, [transactions]);
+  }, [dateFiltered]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return transactions.filter((tx) => {
+    return dateFiltered.filter((tx) => {
       if (filter !== 'semua' && tx.type !== filter) return false;
       if (
         q &&
@@ -63,7 +98,7 @@ export function TransaksiView({
       }
       return true;
     });
-  }, [transactions, filter, search]);
+  }, [dateFiltered, filter, search]);
 
   const handleExportCsv = () => {
     const csv = transactionsToCsv(filtered);
@@ -72,7 +107,7 @@ export function TransaksiView({
     const link = document.createElement('a');
     link.href = url;
     const dateTag = new Date().toISOString().slice(0, 10);
-    link.download = `kuroda-transaksi-${dateTag}.csv`;
+    link.download = `LIB-transaksi-masuk-keluar-${dateTag}.csv`;
     document.body.appendChild(link);
     link.click();
     link.remove();
@@ -100,23 +135,31 @@ export function TransaksiView({
             Buku besar pergerakan stok masuk, pemakaian dapur, waste, dan penyesuaian opname.
           </p>
         </div>
-        <div className="flex items-center gap-2 self-start sm:self-auto">
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
           <button
             type="button"
             onClick={handleExportCsv}
             disabled={filtered.length === 0}
-            className="inline-flex items-center justify-center gap-2 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-slate-50 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-200 text-sm font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-2 px-3 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-slate-50 dark:hover:bg-zinc-800 text-slate-700 dark:text-zinc-200 text-xs sm:text-sm font-medium transition-colors cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap"
           >
             <Download className="w-4 h-4" aria-hidden="true" />
-            Ekspor CSV
+            CSV
+          </button>
+          <button
+            type="button"
+            onClick={() => onOpenNewTransaction('keluar')}
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl border border-slate-200 dark:border-zinc-700 bg-white dark:bg-zinc-900 hover:bg-slate-50 dark:hover:bg-zinc-800 text-slate-800 dark:text-zinc-100 text-xs sm:text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <ArrowUpRight className="w-4 h-4 text-slate-500 dark:text-zinc-400" aria-hidden="true" />
+            Catat Keluar
           </button>
           <button
             type="button"
             onClick={() => onOpenNewTransaction('masuk')}
-            className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-orange-600 hover:bg-orange-700 active:scale-[0.98] text-white text-sm font-semibold shadow-sm shadow-orange-600/20 transition-all cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 active:scale-[0.98] text-white text-xs sm:text-sm font-semibold shadow-sm transition-all cursor-pointer whitespace-nowrap"
           >
-            <Plus className="w-4 h-4" aria-hidden="true" />
-            Catat Transaksi
+            <ArrowDownLeft className="w-4 h-4" aria-hidden="true" />
+            Catat Masuk
           </button>
         </div>
       </div>
@@ -146,6 +189,75 @@ export function TransaksiView({
           <p className="text-lg font-bold tabular-nums text-indigo-600 dark:text-indigo-400 mt-1">
             {stats.adjustCount} kali
           </p>
+        </div>
+      </div>
+
+      {/* Date Range Filter Bar */}
+      <div className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl p-3.5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-600 dark:text-zinc-300 mr-1">
+            <Calendar className="w-3.5 h-3.5 text-orange-600 dark:text-orange-400" aria-hidden="true" />
+            Tanggal:
+          </span>
+          {(
+            [
+              { id: 'semua', label: 'Semua' },
+              { id: 'hari_ini', label: 'Hari Ini' },
+              { id: '7_hari', label: '7 Hari' },
+              { id: '30_hari', label: '30 Hari' },
+            ] as Array<{ id: DatePreset; label: string }>
+          ).map((p) => (
+            <button
+              key={p.id}
+              type="button"
+              onClick={() => applyDatePreset(p.id)}
+              className={`px-2.5 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                datePreset === p.id
+                  ? 'bg-orange-600 text-white'
+                  : 'bg-slate-100 dark:bg-zinc-800 text-slate-700 dark:text-zinc-300 hover:bg-slate-200 dark:hover:bg-zinc-700'
+              }`}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <label className="flex items-center gap-1.5 text-slate-500 dark:text-zinc-400">
+            <span>Dari</span>
+            <input
+              type="date"
+              aria-label="Filter tanggal dari"
+              value={fromDate}
+              onChange={(e) => {
+                setFromDate(e.target.value);
+                setDatePreset('kustom');
+              }}
+              className="h-8 px-2.5 rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-700 text-xs font-medium text-slate-900 dark:text-zinc-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-orange-500/30"
+            />
+          </label>
+          <label className="flex items-center gap-1.5 text-slate-500 dark:text-zinc-400">
+            <span>Sampai</span>
+            <input
+              type="date"
+              aria-label="Filter tanggal sampai"
+              value={toDate}
+              onChange={(e) => {
+                setToDate(e.target.value);
+                setDatePreset('kustom');
+              }}
+              className="h-8 px-2.5 rounded-lg bg-slate-50 dark:bg-zinc-950 border border-slate-200 dark:border-zinc-700 text-xs font-medium text-slate-900 dark:text-zinc-100 tabular-nums focus:outline-none focus:ring-2 focus:ring-orange-500/30"
+            />
+          </label>
+          {(fromDate || toDate) && (
+            <button
+              type="button"
+              onClick={() => applyDatePreset('semua')}
+              className="px-2 py-1 rounded-lg text-[11px] font-semibold text-orange-600 dark:text-orange-400 hover:bg-orange-50 dark:hover:bg-orange-950/40 cursor-pointer"
+            >
+              Reset
+            </button>
+          )}
         </div>
       </div>
 
@@ -224,7 +336,7 @@ export function TransaksiView({
               <table className="w-full text-left border-collapse">
                 <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-zinc-950 border-b border-slate-200 dark:border-zinc-800 text-xs font-semibold text-slate-500 dark:text-zinc-400">
                   <tr>
-                    <th className="py-3 pl-5 pr-3">Waktu</th>
+                    <th className="py-3 pl-5 pr-3">Tanggal Masuk / Keluar</th>
                     <th className="py-3 px-3">Bahan Baku</th>
                     <th className="py-3 px-3">Tipe</th>
                     <th className="py-3 px-3 text-right">Perubahan</th>
@@ -234,18 +346,17 @@ export function TransaksiView({
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/80 text-sm">
-                  {filtered.map((tx) => (
+                  {filtered.map((tx) => {
+                    const dt = formatDateTimeId(tx.createdAt);
+                    return (
                     <tr
                       key={tx.id}
                       className="hover:bg-slate-50/80 dark:hover:bg-zinc-800/40 transition-colors"
                     >
-                      <td className="py-3 pl-5 pr-3 text-xs text-slate-500 dark:text-zinc-400 whitespace-nowrap tabular-nums">
-                        <div>{formatRelativeTime(tx.createdAt)}</div>
+                      <td className="py-3 pl-5 pr-3 text-xs whitespace-nowrap tabular-nums">
+                        <div className="font-semibold text-slate-800 dark:text-zinc-200">{dt.date}</div>
                         <div className="text-[11px] text-slate-400 dark:text-zinc-500">
-                          {new Intl.DateTimeFormat('id-ID', {
-                            hour: '2-digit',
-                            minute: '2-digit',
-                          }).format(new Date(tx.createdAt))}
+                          {dt.time} · {formatRelativeTime(tx.createdAt)}
                         </div>
                       </td>
                       <td className="py-3 px-3 font-semibold text-slate-900 dark:text-zinc-100 whitespace-nowrap">
@@ -282,7 +393,8 @@ export function TransaksiView({
                         </div>
                       </td>
                     </tr>
-                  ))}
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -290,17 +402,19 @@ export function TransaksiView({
 
           {/* Mobile Card List */}
           <div className="md:hidden space-y-2.5">
-            {filtered.map((tx) => (
+            {filtered.map((tx) => {
+              const dt = formatDateTimeId(tx.createdAt);
+              return (
               <article
                 key={tx.id}
                 className="bg-white dark:bg-zinc-900 border border-slate-200 dark:border-zinc-800 rounded-2xl p-4 space-y-2"
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <TransactionTypeBadge type={tx.type} />
-                      <span className="text-xs text-slate-500 dark:text-zinc-400">
-                        {formatRelativeTime(tx.createdAt)}
+                      <span className="text-xs font-medium text-slate-600 dark:text-zinc-300 tabular-nums">
+                        {dt.date} · {dt.time}
                       </span>
                     </div>
                     <h3 className="text-sm font-semibold text-slate-900 dark:text-zinc-100 mt-1.5">
@@ -333,7 +447,8 @@ export function TransaksiView({
                   </span>
                 </div>
               </article>
-            ))}
+              );
+            })}
           </div>
         </>
       )}

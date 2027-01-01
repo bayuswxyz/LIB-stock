@@ -64,6 +64,7 @@ async function createApp() {
       ingredients?: unknown;
       transactions?: unknown;
       kpis?: unknown;
+      bomSnapshot?: unknown;
     };
 
     if (!Array.isArray(body?.ingredients) || !Array.isArray(body?.transactions)) {
@@ -80,7 +81,7 @@ async function createApp() {
       return;
     }
 
-    const ingredients = (body.ingredients as IncomingIngredient[]).slice(0, 80).map((i) => ({
+    const ingredients = (body.ingredients as IncomingIngredient[]).slice(0, 85).map((i) => ({
       id: String(i.id || ''),
       name: String(i.name || ''),
       category: String(i.category || ''),
@@ -103,25 +104,38 @@ async function createApp() {
       createdAt: String(t.createdAt || ''),
     }));
 
-    const prompt = [
-      'Anda adalah Auditor Inventaris Gudang Bahan Mentah.',
-      'PENTING: Ruang lingkup Anda HANYA stok bahan mentah (ketersediaan, batas minimum, restock supplier, selisih stok opname fisik, kerusakan/susut penyimpanan, dan rotasi FIFO).',
-      'JANGAN pernah membahas atau menyebut menu makanan, resep, porsi, penjualan, omzet, pelanggan, jam ramai restoran, atau operasional masak karena itu dikelola divisi lain.',
-      'Analisis data bahan mentah dan riwayat transaksi berikut dalam Bahasa Indonesia yang ringkas, lugas, dan dapat langsung ditindaklanjuti.',
-      'Buat skor kesehatan 0-100, ringkasan eksekutif 1-2 kalimat, 2 sampai 5 temuan dengan severity "MERAH" (habis/susut berat) atau "KUNING" (menipis/perlu opname), dan 3 sampai 6 item checklist tindakan gudang.',
-      'Gunakan id bahan baku yang persis sama dengan input pada relatedIngredientIds dan relatedIngredientId.',
+    const hasBom = Boolean(body.bomSnapshot && typeof body.bomSnapshot === 'object');
+
+    const promptParts = [
+      'Anda adalah Auditor Inventaris F&B untuk LIB opname Bahan baku.',
+      hasBom
+        ? 'Analisis data stok bahan mentah, riwayat transaksi, DAN snapshot Master Bill of Material (BOM) / Gap Analysis ESB POS berikut.'
+        : 'Analisis data bahan mentah dan riwayat transaksi berikut.',
+      hasBom
+        ? 'Deteksi potensi kebocoran bahan baku akibat menu terjual ESB POS yang belum ter-link ke resep BOM (beda nama/belum ter-mapping), resep tanpa Bom Code, serta bahan baku dengan Waste % tinggi di dalam resep BOM — di samping stok habis, menipis, susut/waste, dan opname fisik.'
+        : 'Fokus pada ketersediaan stok bahan mentah, batas minimum, restock supplier, selisih stok opname fisik, kerusakan/susut penyimpanan, dan rotasi FIFO.',
+      'Tulis dalam Bahasa Indonesia yang ringkas, lugas, dan dapat langsung ditindaklanjuti.',
+      'Buat skor kesehatan 0-100, ringkasan eksekutif 1-2 kalimat, 2 sampai 6 temuan dengan severity "MERAH" (habis/susut berat/menu laris belum memotong stok) atau "KUNING" (menipis/perlu opname/Bom Code kosong), dan 3 sampai 6 item checklist tindakan.',
+      'Gunakan id bahan baku yang persis sama dengan input pada relatedIngredientIds dan relatedIngredientId. Untuk temuan terkait mapping BOM/ESB POS gunakan actionType "bom_sync" dan relatedIngredientIds [].',
       '',
       `Data KPI: ${JSON.stringify(body.kpis ?? {})}`,
       `Data Bahan Mentah: ${JSON.stringify(ingredients)}`,
       `Riwayat Transaksi Terbaru: ${JSON.stringify(transactions)}`,
-    ].join('\n');
+    ];
+
+    if (hasBom) {
+      promptParts.push(`Snapshot Master BOM & Gap Analysis ESB: ${JSON.stringify(body.bomSnapshot)}`);
+    }
+
+    const prompt = promptParts.join('\n');
 
     try {
       const interaction = await ai.interactions.create({
         model: 'gemini-helium',
         input: prompt,
-        system_instruction:
-          'Berikan output JSON valid sesuai schema. Fokus 100% hanya pada kontrol stok bahan mentah, penerimaan supplier, kualitas penyimpanan (suhu/kelembapan), FIFO, susut/waste, dan stok opname fisik. Dilarang membahas menu, resep, pelanggan, penjualan, atau divisi produksi/dapur.',
+        system_instruction: hasBom
+          ? 'Berikan output JSON valid sesuai schema. Analisis stok bahan mentah, susut/waste, stok opname fisik, serta deteksi kebocoran stok berdasarkan data nyata Master Bill of Material (BOM) ESB Core dan menu ESB POS yang belum ter-link.'
+          : 'Berikan output JSON valid sesuai schema. Fokus pada kontrol stok bahan mentah, penerimaan supplier, kualitas penyimpanan, FIFO, susut/waste, dan stok opname fisik.',
         store: false,
         generation_config: { thinking_level: 'low' },
         response_format: {
@@ -144,7 +158,7 @@ async function createApp() {
                     impact: { type: 'string' },
                     recommendation: { type: 'string' },
                     relatedIngredientIds: { type: 'array', items: { type: 'string' } },
-                    actionType: { type: 'string', enum: ['restock', 'opname', 'waste', 'review'] },
+                    actionType: { type: 'string', enum: ['restock', 'opname', 'waste', 'review', 'bom_sync'] },
                   },
                   required: ['id', 'severity', 'title', 'problem', 'impact', 'recommendation', 'relatedIngredientIds', 'actionType'],
                 },

@@ -13,7 +13,7 @@ export function ToastContainer({ toasts, onDismiss }: ToastContainerProps) {
     <div
       aria-live="polite"
       aria-label="Notifikasi"
-      className="fixed bottom-20 md:bottom-5 right-4 left-4 md:left-auto z-[60] flex flex-col gap-2 md:w-[360px] pointer-events-none"
+      className="fixed bottom-20 md:bottom-auto md:top-[76px] right-4 left-4 md:left-auto z-[60] flex flex-col gap-2 md:w-[360px] pointer-events-none"
     >
       {toasts.map((toast) => {
         const Icon =

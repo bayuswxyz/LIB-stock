@@ -1,7 +1,12 @@
 import { useEffect, useMemo, useState } from 'react';
 import { ArrowDownLeft, ArrowRight, ArrowUpRight, Trash2 } from 'lucide-react';
 import type { Ingredient, TransactionType } from '../types/inventory';
-import { formatCurrency, formatStockWithUnit } from '../utils/inventoryLogic';
+import {
+  dateInputToIso,
+  formatCurrency,
+  formatStockWithUnit,
+  toDateInputValue,
+} from '../utils/inventoryLogic';
 import { SlideOver } from './SlideOver';
 
 interface TransactionDrawerFormProps {
@@ -16,6 +21,7 @@ interface TransactionDrawerFormProps {
     quantity: number;
     staffName: string;
     notes: string;
+    dateIso: string;
   }) => { ok: boolean; error?: string };
 }
 
@@ -30,9 +36,15 @@ export function TransactionDrawerForm({
   const [txType, setTxType] = useState<TransactionType>('masuk');
   const [ingredientId, setIngredientId] = useState('');
   const [quantity, setQuantity] = useState('');
+  const [txDate, setTxDate] = useState(() => toDateInputValue(new Date()));
   const [staffName, setStaffName] = useState('Raka Pratama');
   const [notes, setNotes] = useState('');
   const [error, setError] = useState('');
+
+  const todayStr = toDateInputValue(new Date());
+  const yesterdayDate = new Date();
+  yesterdayDate.setDate(yesterdayDate.getDate() - 1);
+  const yesterdayStr = toDateInputValue(yesterdayDate);
 
   useEffect(() => {
     if (!open) {
@@ -42,6 +54,7 @@ export function TransactionDrawerForm({
     setTxType(presetType === 'penyesuaian' ? 'keluar' : presetType);
     setIngredientId(presetIngredientId || ingredients[0]?.id || '');
     setQuantity('');
+    setTxDate(toDateInputValue(new Date()));
     setNotes('');
     setError('');
   }, [open, presetIngredientId, presetType, ingredients]);
@@ -86,6 +99,7 @@ export function TransactionDrawerForm({
       quantity: parsedQty,
       staffName: staffName.trim() || 'Staf Dapur',
       notes: notes.trim(),
+      dateIso: dateInputToIso(txDate),
     });
     if (!result.ok) {
       setError(result.error || 'Gagal mencatat transaksi.');
@@ -187,6 +201,50 @@ export function TransactionDrawerForm({
               );
             })}
           </div>
+        </div>
+
+        {/* Dynamic Tanggal Masuk / Keluar / Waste */}
+        <div>
+          <div className="flex items-center justify-between gap-2 mb-1.5">
+            <label htmlFor="tx-date" className="text-xs font-medium text-slate-700 dark:text-zinc-300">
+              {txType === 'masuk'
+                ? 'Tanggal Masuk Barang'
+                : txType === 'waste'
+                ? 'Tanggal Waste / Susut'
+                : 'Tanggal Keluar Barang'}
+            </label>
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setTxDate(todayStr)}
+                className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                  txDate === todayStr
+                    ? 'bg-orange-600 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-zinc-800 dark:text-zinc-300'
+                }`}
+              >
+                Hari Ini
+              </button>
+              <button
+                type="button"
+                onClick={() => setTxDate(yesterdayStr)}
+                className={`px-2 py-0.5 rounded-md text-[11px] font-medium transition-colors cursor-pointer ${
+                  txDate === yesterdayStr
+                    ? 'bg-orange-600 text-white'
+                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-zinc-800 dark:text-zinc-300'
+                }`}
+              >
+                Kemarin
+              </button>
+            </div>
+          </div>
+          <input
+            id="tx-date"
+            type="date"
+            value={txDate}
+            onChange={(e) => setTxDate(e.target.value)}
+            className={`${inputClass} tabular-nums`}
+          />
         </div>
 
         {/* Ingredient Select */}

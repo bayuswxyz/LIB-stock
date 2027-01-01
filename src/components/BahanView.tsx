@@ -1,16 +1,18 @@
 import { useMemo, useState } from 'react';
-import { ChevronDown, MessageCircle, Minus, Pencil, Plus, Search, X } from 'lucide-react';
-import type { Ingredient, IngredientCategory, StockStatus } from '../types/inventory';
+import { Check, ChevronDown, MessageCircle, Minus, Pencil, Plus, Search, X } from 'lucide-react';
+import type { Ingredient, IngredientCategory, StockStatus, Transaction } from '../types/inventory';
 import {
   formatCurrency,
+  formatDateShort,
   formatPackHint,
   formatStockWithUnit,
+  getLastFlowDates,
   getStockStatus,
 } from '../utils/inventoryLogic';
 import { StatusBadge } from './StatusBadge';
 
 type StatusFilter = 'semua' | StockStatus;
-type SortKey = 'kritis' | 'nama' | 'nilai_desc' | 'stok_asc';
+type SortKey = 'kritis' | 'nama' | 'nilai_desc' | 'harga_desc' | 'stok_asc';
 
 const CATEGORIES: Array<'Semua' | IngredientCategory> = [
   'Semua',
@@ -26,23 +28,52 @@ const CATEGORIES: Array<'Semua' | IngredientCategory> = [
 
 interface BahanViewProps {
   ingredients: Ingredient[];
+  transactions?: Transaction[];
   onAddIngredient: () => void;
   onEditIngredient: (item: Ingredient) => void;
   onQuickTransaction: (ingredientId: string, type: 'masuk' | 'keluar') => void;
+  onUpdatePrice?: (ingredientId: string, newUnitCost: number) => void;
   onOpenShare?: () => void;
 }
 
 export function BahanView({
   ingredients,
+  transactions = [],
   onAddIngredient,
   onEditIngredient,
   onQuickTransaction,
+  onUpdatePrice,
   onOpenShare,
 }: BahanViewProps) {
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('semua');
   const [categoryFilter, setCategoryFilter] = useState<'Semua' | IngredientCategory>('Semua');
   const [search, setSearch] = useState('');
   const [sortBy, setSortBy] = useState<SortKey>('kritis');
+  const [editingPriceId, setEditingPriceId] = useState<string | null>(null);
+  const [priceDraft, setPriceDraft] = useState('');
+
+  const startPriceEdit = (item: Ingredient) => {
+    if (!onUpdatePrice) return;
+    setEditingPriceId(item.id);
+    setPriceDraft(String(item.unitCost));
+  };
+
+  const cancelPriceEdit = () => {
+    setEditingPriceId(null);
+    setPriceDraft('');
+  };
+
+  const commitPriceEdit = (item: Ingredient) => {
+    if (!onUpdatePrice) {
+      cancelPriceEdit();
+      return;
+    }
+    const parsed = Number(priceDraft.replace(/[^\d.]/g, ''));
+    if (Number.isFinite(parsed) && parsed >= 0) {
+      onUpdatePrice(item.id, Math.round(parsed));
+    }
+    cancelPriceEdit();
+  };
 
   const counts = useMemo(() => {
     let habis = 0;
@@ -86,6 +117,7 @@ export function BahanView({
       }
       if (sortBy === 'nama') return a.name.localeCompare(b.name, 'id');
       if (sortBy === 'nilai_desc') return b.stock * b.unitCost - a.stock * a.unitCost;
+      if (sortBy === 'harga_desc') return b.unitCost - a.unitCost;
       return a.stock - b.stock;
     });
   }, [ingredients, statusFilter, categoryFilter, search, sortBy]);
@@ -254,6 +286,7 @@ export function BahanView({
               <option value="kritis">Prioritas Kritis</option>
               <option value="nama">Nama (A–Z)</option>
               <option value="nilai_desc">Nilai Tertinggi</option>
+              <option value="harga_desc">Harga Tertinggi</option>
               <option value="stok_asc">Stok Terkecil</option>
             </select>
             <ChevronDown
@@ -289,38 +322,46 @@ export function BahanView({
               <table className="w-full text-left border-collapse">
                 <thead className="sticky top-0 z-10 bg-slate-50 dark:bg-zinc-950 border-b border-slate-200 dark:border-zinc-800 text-xs font-semibold text-slate-500 dark:text-zinc-400">
                   <tr>
-                    <th className="py-3 pl-5 pr-3">Bahan Baku</th>
-                    <th className="py-3 px-3">Kategori</th>
-                    <th className="py-3 px-3 text-right">Stok Aktif</th>
-                    <th className="py-3 px-3 text-right">Minimum</th>
-                    <th className="py-3 px-3 text-right">Nilai Aset</th>
-                    <th className="py-3 px-3">Status</th>
-                    <th className="py-3 pl-3 pr-5 text-right">Aksi Cepat</th>
+                    <th className="py-3 pl-4 pr-2.5">Bahan Baku</th>
+                    <th className="hidden xl:table-cell py-3 px-2.5">Kategori</th>
+                    <th className="py-3 px-2.5 text-right">Stok Aktif</th>
+                    <th className="py-3 px-2.5 text-right">Harga / Satuan</th>
+                    <th className="py-3 px-2.5 text-right">Nilai Aset</th>
+                    <th className="py-3 px-2.5">Status</th>
+                    <th className="py-3 pl-2 pr-4 text-right">Aksi Cepat</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 dark:divide-zinc-800/80 text-sm">
                   {filtered.map((item) => {
                     const status = getStockStatus(item);
                     const totalValue = Math.max(0, item.stock) * item.unitCost;
+                    const isEditingPrice = editingPriceId === item.id;
+                    const flow = getLastFlowDates(item, transactions);
+                    const flowHint = [
+                      flow.lastInAt ? `Masuk: ${formatDateShort(flow.lastInAt)}` : null,
+                      flow.lastOutAt ? `Keluar: ${formatDateShort(flow.lastOutAt)}` : null,
+                    ]
+                      .filter(Boolean)
+                      .join(' · ');
                     return (
                       <tr
                         key={item.id}
                         className="group hover:bg-slate-50/80 dark:hover:bg-zinc-800/50 transition-colors"
                       >
-                        <td className="py-3 pl-5 pr-3">
-                          <div className="font-semibold text-slate-900 dark:text-zinc-100">
+                        <td className="py-3 pl-4 pr-2.5 max-w-[240px]">
+                          <div className="font-semibold text-slate-900 dark:text-zinc-100 truncate" title={item.name}>
                             {item.name}
                           </div>
-                          <div className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5 flex items-center gap-1.5">
-                            <span className="font-mono text-[11px]">{item.sku}</span>
-                            <span aria-hidden="true">·</span>
-                            <span>{item.supplier}</span>
+                          <div className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5 flex items-center gap-1.5 whitespace-nowrap overflow-hidden">
+                            <span className="font-mono shrink-0">{item.sku}</span>
+                            <span aria-hidden="true" className="shrink-0">·</span>
+                            <span className="truncate">{item.supplier}</span>
                           </div>
                         </td>
-                        <td className="py-3 px-3 text-xs text-slate-600 dark:text-zinc-300 whitespace-nowrap">
+                        <td className="hidden xl:table-cell py-3 px-2.5 text-xs text-slate-600 dark:text-zinc-300 whitespace-nowrap">
                           {item.category}
                         </td>
-                        <td className="py-3 px-3 text-right">
+                        <td className="py-3 px-2.5 text-right max-w-[180px]">
                           <div
                             className={`font-semibold tabular-nums whitespace-nowrap ${
                               status === 'habis'
@@ -332,20 +373,90 @@ export function BahanView({
                           >
                             {formatStockWithUnit(item.stock, item.unit)}
                           </div>
-                          <div className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5 whitespace-nowrap">
-                            {formatPackHint(item)}
+                          <div
+                            className="text-[11px] text-slate-500 dark:text-zinc-400 mt-0.5 truncate"
+                            title={`Min ${formatStockWithUnit(item.minStock, item.unit)} · ${formatPackHint(item)}${flowHint ? ` · ${flowHint}` : ''}`}
+                          >
+                            Min {formatStockWithUnit(item.minStock, item.unit)} · {item.storage}
                           </div>
+                          {flowHint && (
+                            <div className="text-[10px] text-slate-400 dark:text-zinc-500 mt-0.5 truncate tabular-nums">
+                              {flowHint}
+                            </div>
+                          )}
                         </td>
-                        <td className="py-3 px-3 text-right text-xs text-slate-500 dark:text-zinc-400 tabular-nums whitespace-nowrap">
-                          {formatStockWithUnit(item.minStock, item.unit)}
+                        <td className="py-3 px-2.5 text-right whitespace-nowrap w-[144px]">
+                          {isEditingPrice ? (
+                            <form
+                              onSubmit={(e) => {
+                                e.preventDefault();
+                                commitPriceEdit(item);
+                              }}
+                              className="inline-flex items-center justify-end gap-1"
+                            >
+                              <input
+                                type="number"
+                                inputMode="numeric"
+                                min="0"
+                                step="any"
+                                autoFocus
+                                aria-label={`Ubah harga ${item.name}`}
+                                value={priceDraft}
+                                onChange={(e) => setPriceDraft(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Escape') cancelPriceEdit();
+                                }}
+                                className="w-[74px] h-7 px-1.5 rounded-lg bg-white dark:bg-zinc-950 border border-orange-500 text-xs font-semibold text-right tabular-nums text-slate-900 dark:text-zinc-100 focus:outline-none focus:ring-2 focus:ring-orange-500/30"
+                              />
+                              <button
+                                type="submit"
+                                aria-label={`Simpan harga ${item.name}`}
+                                className="w-6 h-6 rounded-md bg-emerald-600 hover:bg-emerald-700 text-white flex items-center justify-center cursor-pointer shrink-0"
+                              >
+                                <Check className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={cancelPriceEdit}
+                                aria-label="Batal ubah harga"
+                                className="w-6 h-6 rounded-md border border-slate-200 dark:border-zinc-700 text-slate-500 hover:bg-slate-100 dark:hover:bg-zinc-800 flex items-center justify-center cursor-pointer shrink-0"
+                              >
+                                <X className="w-3 h-3" />
+                              </button>
+                            </form>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => startPriceEdit(item)}
+                              title={onUpdatePrice ? `Klik untuk ubah harga ${item.name}` : undefined}
+                              className={`inline-flex flex-col items-end rounded-lg px-1.5 py-0.5 -mr-1.5 transition-colors ${
+                                onUpdatePrice
+                                  ? 'hover:bg-orange-50 dark:hover:bg-orange-950/40 cursor-pointer'
+                                  : 'cursor-default'
+                              }`}
+                            >
+                              <span
+                                className={`text-xs font-semibold tabular-nums ${
+                                  item.unitCost > 0
+                                    ? 'text-slate-800 dark:text-zinc-200'
+                                    : 'text-amber-600 dark:text-amber-400'
+                                }`}
+                              >
+                                {item.unitCost > 0 ? formatCurrency(item.unitCost) : 'Belum diisi'}
+                              </span>
+                              <span className="text-[10px] text-slate-400 dark:text-zinc-500">
+                                per {item.unit}
+                              </span>
+                            </button>
+                          )}
                         </td>
-                        <td className="py-3 px-3 text-right text-xs font-medium text-slate-700 dark:text-zinc-300 tabular-nums whitespace-nowrap">
+                        <td className="py-3 px-2.5 text-right text-xs font-medium text-slate-700 dark:text-zinc-300 tabular-nums whitespace-nowrap">
                           {formatCurrency(totalValue)}
                         </td>
-                        <td className="py-3 px-3">
+                        <td className="py-3 px-2.5 whitespace-nowrap">
                           <StatusBadge status={status} />
                         </td>
-                        <td className="py-3 pl-3 pr-5">
+                        <td className="py-3 pl-2 pr-4 whitespace-nowrap">
                           <div className="flex items-center justify-end gap-1">
                             <button
                               type="button"
@@ -389,6 +500,7 @@ export function BahanView({
             {filtered.map((item) => {
               const status = getStockStatus(item);
               const totalValue = Math.max(0, item.stock) * item.unitCost;
+              const flow = getLastFlowDates(item, transactions);
               return (
                 <article
                   key={item.id}
@@ -424,12 +536,37 @@ export function BahanView({
                       </p>
                     </div>
                     <div className="text-right text-xs text-slate-500 dark:text-zinc-400 tabular-nums">
-                      <div>Min {formatStockWithUnit(item.minStock, item.unit)}</div>
-                      <div className="font-medium text-slate-700 dark:text-zinc-300 mt-0.5">
-                        {formatCurrency(totalValue)}
+                      <div className="font-semibold text-slate-800 dark:text-zinc-200">
+                        {item.unitCost > 0
+                          ? `${formatCurrency(item.unitCost)} / ${item.unit}`
+                          : 'Harga belum diisi'}
+                      </div>
+                      <div className="mt-0.5">
+                        Min {formatStockWithUnit(item.minStock, item.unit)} · {formatCurrency(totalValue)}
                       </div>
                     </div>
                   </div>
+
+                  {(flow.lastInAt || flow.lastOutAt) && (
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500 dark:text-zinc-400 tabular-nums">
+                      {flow.lastInAt && (
+                        <span>
+                          Masuk terakhir:{' '}
+                          <strong className="font-medium text-emerald-700 dark:text-emerald-400">
+                            {formatDateShort(flow.lastInAt)}
+                          </strong>
+                        </span>
+                      )}
+                      {flow.lastOutAt && (
+                        <span>
+                          Keluar terakhir:{' '}
+                          <strong className="font-medium text-slate-700 dark:text-zinc-300">
+                            {formatDateShort(flow.lastOutAt)}
+                          </strong>
+                        </span>
+                      )}
+                    </div>
+                  )}
 
                   <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-100 dark:border-zinc-800">
                     <button

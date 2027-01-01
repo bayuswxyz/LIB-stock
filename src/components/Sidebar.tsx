@@ -1,7 +1,9 @@
 import {
   ArrowLeftRight,
+  BookOpen,
   ClipboardList,
   Cpu,
+  FileSpreadsheet,
   LayoutDashboard,
   Moon,
   Package,
@@ -32,15 +34,22 @@ interface SidebarProps {
   engineMode: EngineMode;
   urgentCount: number;
   checkCount: number;
+  unlinkedCount?: number;
   onOpenSearch: () => void;
 }
 
-export function getNavItems(urgentCount: number, checkCount: number): NavItem[] {
+export function getNavItems(
+  urgentCount: number,
+  checkCount: number,
+  unlinkedCount = 0
+): NavItem[] {
   return [
     { id: 'dashboard', label: 'Dashboard', shortLabel: 'Dashboard', icon: LayoutDashboard },
     { id: 'bahan', label: 'Master Bahan', shortLabel: 'Bahan', icon: Package, badgeCount: urgentCount },
     { id: 'transaksi', label: 'Transaksi', shortLabel: 'Transaksi', icon: ArrowLeftRight },
     { id: 'opname', label: 'Stok Opname', shortLabel: 'Opname', icon: ClipboardList, badgeCount: checkCount },
+    { id: 'resep', label: 'Resep & BOM', shortLabel: 'Resep', icon: BookOpen },
+    { id: 'esb_sync', label: 'ESB Sync', shortLabel: 'ESB Sync', icon: FileSpreadsheet, badgeCount: unlinkedCount },
     { id: 'audit', label: 'Audit AI', shortLabel: 'Audit AI', icon: Sparkles },
   ];
 }
@@ -55,9 +64,10 @@ export function DesktopSidebar({
   engineMode,
   urgentCount,
   checkCount,
+  unlinkedCount = 0,
   onOpenSearch,
 }: SidebarProps) {
-  const navItems = getNavItems(urgentCount, checkCount);
+  const navItems = getNavItems(urgentCount, checkCount, unlinkedCount);
   const isGeminiLive = engineMode === 'gemini_live';
 
   return (
@@ -171,6 +181,8 @@ export function DesktopSidebar({
                       ? 'bg-white/20 text-white'
                       : item.id === 'bahan'
                       ? 'bg-rose-50 text-rose-700 dark:bg-rose-950/70 dark:text-rose-300'
+                      : item.id === 'esb_sync'
+                      ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/70 dark:text-amber-300'
                       : 'bg-indigo-50 text-indigo-700 dark:bg-indigo-950/70 dark:text-indigo-300'
                   }`}
                 >
@@ -180,7 +192,13 @@ export function DesktopSidebar({
               {collapsed && item.badgeCount !== undefined && item.badgeCount > 0 && (
                 <span
                   className={`absolute top-1.5 right-1.5 w-2 h-2 rounded-full ${
-                    active ? 'bg-white' : item.id === 'bahan' ? 'bg-rose-500' : 'bg-indigo-500'
+                    active
+                      ? 'bg-white'
+                      : item.id === 'bahan'
+                      ? 'bg-rose-500'
+                      : item.id === 'esb_sync'
+                      ? 'bg-amber-500'
+                      : 'bg-indigo-500'
                   }`}
                   aria-hidden="true"
                 />
@@ -301,7 +319,10 @@ export function MobileBottomNav({
   urgentCount,
   checkCount,
 }: Pick<MobileChromeProps, 'activeView' | 'onNavigate' | 'urgentCount' | 'checkCount'>) {
-  const navItems = getNavItems(urgentCount, checkCount);
+  const mobileIds: AppView[] = ['dashboard', 'bahan', 'resep', 'opname', 'audit'];
+  const navItems = getNavItems(urgentCount, checkCount).filter((item) =>
+    mobileIds.includes(item.id)
+  );
   return (
     <nav
       aria-label="Navigasi bawah"

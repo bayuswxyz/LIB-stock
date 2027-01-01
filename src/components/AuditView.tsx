@@ -13,6 +13,8 @@ interface AuditViewProps {
   report: AuditReport | null;
   isScanning: boolean;
   engineMode: EngineMode;
+  bomRecipeCount?: number;
+  unlinkedMenuCount?: number;
   onRunAudit: () => void;
   onToggleChecklist: (itemId: string) => void;
   onFindingAction: (finding: AuditFinding) => void;
@@ -112,6 +114,8 @@ export function AuditView({
   report,
   isScanning,
   engineMode,
+  bomRecipeCount = 0,
+  unlinkedMenuCount = 0,
   onRunAudit,
   onToggleChecklist,
   onFindingAction,
@@ -128,7 +132,9 @@ export function AuditView({
             Audit AI Inventaris
           </h1>
           <p className="text-sm text-slate-500 dark:text-zinc-400 mt-1">
-            Deteksi bahan mentah habis, susut penyimpanan, dan prioritas restock gudang.
+            {bomRecipeCount > 0
+              ? `Deteksi stok habis, susut, serta kebocoran bahan berbasis ${bomRecipeCount} resep BOM${unlinkedMenuCount > 0 ? ` (${unlinkedMenuCount} menu belum ter-link)` : ''}.`
+              : 'Deteksi bahan mentah habis, susut penyimpanan, dan prioritas restock gudang.'}
           </p>
         </div>
         <button
@@ -295,6 +301,8 @@ export function AuditView({
                             ? 'Catat Restock Sekarang'
                             : finding.actionType === 'opname'
                             ? 'Buka Stok Opname'
+                            : finding.actionType === 'bom_sync'
+                            ? 'Buka ESB Sync'
                             : 'Tinjau Riwayat Waste'}
                           <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
                         </button>

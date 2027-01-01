@@ -170,7 +170,8 @@ export function DashboardView({
             </div>
             <p className="text-xs text-slate-600 dark:text-zinc-400 mt-1 tabular-nums">
               Belanja berikutnya: <strong className="font-semibold text-slate-900 dark:text-zinc-100">{schedule.formattedDate}</strong>
-              {' '}· {shopping.habis.length} habis · {shopping.menipis.length} menipis · {shopping.perluCek.length} perlu cek fisik
+              {' '}· {shopping.habis.length} habis · {shopping.menipis.length} menipis · {shopping.perluCek.length} cek fisik
+              {' '}· Est. belanja: <strong className="font-semibold text-emerald-700 dark:text-emerald-400">{formatCurrency(shopping.totalEstimatedCostIdr)}</strong>
             </p>
           </div>
         </div>
@@ -237,7 +238,8 @@ export function DashboardView({
                         <StatusBadge status={status} compact />
                       </div>
                       <p className="text-xs text-slate-500 dark:text-zinc-400 mt-0.5 tabular-nums">
-                        {formatStockWithUnit(item.stock, item.unit)} / min {formatStockWithUnit(item.minStock, item.unit)} · {item.storage}
+                        {formatStockWithUnit(item.stock, item.unit)} / min {formatStockWithUnit(item.minStock, item.unit)}
+                        {item.unitCost > 0 ? ` · ${formatCurrency(item.unitCost)}/${item.unit}` : ''} · {item.storage}
                       </p>
                     </div>
                     <button

@@ -4,9 +4,13 @@ import {
   applyOpnameBatch,
   applyTransaction,
   calculateKPIs,
+  dateInputToIso,
+  filterTransactionsByDateRange,
   getCategoryBreakdown,
+  getLastFlowDates,
   getStockStatus,
   runLocalAudit,
+  toDateInputValue,
   transactionsToCsv,
 } from './inventoryLogic';
 import type { Ingredient, Transaction } from '../types/inventory';
@@ -179,4 +183,51 @@ test('runLocalAudit produces MERAH finding for habis items and actionable checkl
   assert.equal(report.engine, 'smart_local');
   assert.ok(report.findings.some((f) => f.severity === 'MERAH'));
   assert.ok(report.checklist.length >= 2);
+});
+
+test('applyTransaction records lastInAt and lastOutAt dates accurately', () => {
+  const inIso = dateInputToIso('2026-12-28', new Date(2026, 11, 28, 9, 15, 0));
+  const inRes = applyTransaction(sampleIngredients, {
+    ingredientId: 'a',
+    type: 'masuk',
+    quantity: 500,
+    staffName: 'Raka',
+    notes: 'Barang datang',
+    createdAt: inIso,
+  });
+  assert.ok('ingredients' in inRes);
+  const afterIn = inRes.ingredients.find((i) => i.id === 'a');
+  assert.equal(afterIn?.lastInAt, inIso);
+
+  const outIso = dateInputToIso('2026-12-30', new Date(2026, 11, 30, 14, 0, 0));
+  const outRes = applyTransaction(inRes.ingredients, {
+    ingredientId: 'a',
+    type: 'keluar',
+    quantity: 100,
+    staffName: 'Raka',
+    notes: 'Pengambilan gudang',
+    createdAt: outIso,
+  });
+  assert.ok('ingredients' in outRes);
+  const afterOut = outRes.ingredients.find((i) => i.id === 'a');
+  assert.equal(afterOut?.lastInAt, inIso);
+  assert.equal(afterOut?.lastOutAt, outIso);
+
+  const flow = getLastFlowDates(afterOut!, [inRes.transaction, outRes.transaction]);
+  assert.equal(flow.lastInAt, inIso);
+  assert.equal(flow.lastOutAt, outIso);
+});
+
+test('filterTransactionsByDateRange filters inclusive local dates accurately', () => {
+  const txs: Transaction[] = [
+    { ...sampleTransactions[0], id: 'd1', createdAt: dateInputToIso('2026-12-25', new Date(2026, 11, 25, 10, 0, 0)) },
+    { ...sampleTransactions[0], id: 'd2', createdAt: dateInputToIso('2026-12-28', new Date(2026, 11, 28, 12, 0, 0)) },
+    { ...sampleTransactions[0], id: 'd3', createdAt: dateInputToIso('2026-12-31', new Date(2026, 11, 31, 18, 0, 0)) },
+  ];
+  assert.equal(toDateInputValue(txs[1].createdAt), '2026-12-28');
+  const mid = filterTransactionsByDateRange(txs, '2026-12-26', '2026-12-30');
+  assert.equal(mid.length, 1);
+  assert.equal(mid[0].id, 'd2');
+  const fromOnly = filterTransactionsByDateRange(txs, '2026-12-28', '');
+  assert.equal(fromOnly.length, 2);
 });

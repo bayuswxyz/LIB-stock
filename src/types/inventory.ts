@@ -34,7 +34,7 @@ export type StockStatus = 'habis' | 'menipis' | 'perlu_cek' | 'aman';
 
 export type TransactionType = 'masuk' | 'keluar' | 'waste' | 'penyesuaian';
 
-export type AppView = 'dashboard' | 'bahan' | 'transaksi' | 'opname' | 'audit';
+export type AppView = 'dashboard' | 'bahan' | 'transaksi' | 'opname' | 'resep' | 'esb_sync' | 'audit';
 
 export type EngineMode = 'gemini_live' | 'smart_local';
 
@@ -57,6 +57,10 @@ export interface Ingredient {
   needsPhysicalCheck: boolean;
   lastUpdatedAt: string;
   lastOpnameAt: string;
+  /** Latest incoming (masuk) transaction date ISO string */
+  lastInAt?: string;
+  /** Latest outgoing (keluar/waste) transaction date ISO string */
+  lastOutAt?: string;
 }
 
 export interface Transaction {
@@ -101,7 +105,7 @@ export interface AuditFinding {
   impact: string;
   recommendation: string;
   relatedIngredientIds: string[];
-  actionType: 'restock' | 'opname' | 'waste' | 'review';
+  actionType: 'restock' | 'opname' | 'waste' | 'review' | 'bom_sync';
 }
 
 export interface AuditChecklistItem {
@@ -134,3 +138,106 @@ export interface DrawerState {
   ingredientId?: string;
   presetTxType?: TransactionType;
 }
+
+export type BomType = 'Menu' | 'Assembly' | 'Disassembly';
+
+export interface BomMaterial {
+  role: string;
+  materialName: string;
+  productCode: string;
+  unit: string;
+  qty: number;
+  wastePercent: number;
+  wasteQty: number;
+}
+
+export interface BomRecipe {
+  id: string;
+  bomId: string;
+  bomCode: string;
+  name: string;
+  type: BomType;
+  mainProduct: string;
+  productCode: string;
+  unit: string;
+  bomCostTotal: number;
+  status: string;
+  materials: BomMaterial[];
+}
+
+export interface BomImportMeta {
+  filename: string;
+  importedAt: string;
+  headerRow: number;
+  rawRowCount: number;
+  recipeCount: number;
+  materialRowCount: number;
+  menuCount: number;
+  assemblyCount: number;
+  disassemblyCount: number;
+  missingBomCodeCount: number;
+  metadataNote: string;
+}
+
+export interface EsbSalesMenuItem {
+  id: string;
+  menuName: string;
+  menuCode?: string;
+  category?: string;
+  qtySold: number;
+  totalSalesIdr: number;
+}
+
+export interface EsbSalesImportMeta {
+  filename: string;
+  importedAt: string;
+  menuCount: number;
+  totalQtySold: number;
+  totalSalesIdr: number;
+}
+
+export type BomGapStatus = 'linked_exact' | 'linked_manual' | 'mismatch_suggested' | 'unlinked';
+
+export interface BomGapItem {
+  salesMenu: EsbSalesMenuItem;
+  status: BomGapStatus;
+  matchedRecipe?: BomRecipe;
+  suggestedRecipe?: BomRecipe;
+  matchScore: number;
+  riskReason: string;
+}
+
+export interface BomGapAnalysis {
+  items: BomGapItem[];
+  riskyItems: BomGapItem[];
+  linkedCount: number;
+  mismatchCount: number;
+  unlinkedCount: number;
+  recipesMissingBomCode: BomRecipe[];
+  unmatchedRecipes: BomRecipe[];
+}
+
+export interface BomAuditSnapshot {
+  totalRecipes: number;
+  menuCount: number;
+  assemblyCount: number;
+  disassemblyCount: number;
+  salesMenuCount: number;
+  missingBomCodeCount: number;
+  missingBomCodeNames: string[];
+  unlinkedSalesMenus: Array<{
+    menuName: string;
+    qtySold: number;
+    totalSalesIdr: number;
+    status: 'mismatch_suggested' | 'unlinked';
+    suggestedRecipeName?: string;
+  }>;
+  highWasteMaterials: Array<{
+    recipeName: string;
+    materialName: string;
+    wastePercent: number;
+    qty: number;
+    unit: string;
+  }>;
+}
+

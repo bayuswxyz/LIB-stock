@@ -60,18 +60,26 @@ test('normalizeWaPhone converts Indonesian numbers cleanly', () => {
 
 test('buildWhatsAppMessage and CSV exports include schedule and shopping items', () => {
   const now = new Date('2026-12-31T08:00:00');
+  const list = getShoppingList(SEED_INGREDIENTS);
+  assert.ok(list.totalEstimatedCostIdr > 0);
+  const curryBlock = list.habis.find((s) => s.ingredient.name === 'Curry Block');
+  assert.ok(curryBlock && curryBlock.estimatedCostIdr === curryBlock.suggestedOrderQty * curryBlock.ingredient.unitCost);
+
   const msg = buildWhatsAppMessage(SEED_INGREDIENTS, 'beli_dan_cek', now);
   assert.match(msg, /LIB opname Bahan baku/);
   assert.match(msg, /Selasa & Jumat/);
+  assert.match(msg, /Estimasi Total Belanja:/);
   assert.match(msg, /Curry Block/);
   assert.match(msg, /Udang/);
 
   const csvAll = ingredientsToCsv(SEED_INGREDIENTS);
+  assert.match(csvAll, /Harga \/ Satuan \(IDR\)/);
   assert.match(csvAll, /Tepung Segitiga Biru/);
   assert.match(csvAll, /3\/4 karung/);
 
   const schedule = getNextPurchaseDay(now);
   const csvBuy = shoppingListToCsv(SEED_INGREDIENTS, schedule);
+  assert.match(csvBuy, /Est\. Biaya Beli \(IDR\)/);
   assert.match(csvBuy, /HABIS \(WAJIB\)/);
   assert.match(csvBuy, /Curry Paste/);
 });

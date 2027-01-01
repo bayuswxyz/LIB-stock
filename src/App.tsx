@@ -4,8 +4,12 @@ import type {
   AppView,
   AuditFinding,
   AuditReport,
+  BomImportMeta,
+  BomRecipe,
   DrawerState,
   EngineMode,
+  EsbSalesImportMeta,
+  EsbSalesMenuItem,
   Ingredient,
   OpnameLog,
   StorageZone,
@@ -22,11 +26,18 @@ import {
   getStockStatus,
   runLocalAudit,
 } from './utils/inventoryLogic';
+import {
+  analyzeBomGaps,
+  buildBomAuditSnapshot,
+  getSalesMenuLinkKey,
+} from './utils/esbBomParser';
 import { DesktopSidebar, MobileBottomNav, MobileTopBar } from './components/Sidebar';
 import { DashboardView } from './components/DashboardView';
 import { BahanView } from './components/BahanView';
 import { TransaksiView } from './components/TransaksiView';
 import { OpnameView } from './components/OpnameView';
+import { ResepBomView } from './components/ResepBomView';
+import { EsbSyncView } from './components/EsbSyncView';
 import { AuditView } from './components/AuditView';
 import { IngredientDrawerForm } from './components/IngredientDrawerForm';
 import { TransactionDrawerForm } from './components/TransactionDrawerForm';
@@ -41,6 +52,11 @@ const STORAGE_KEYS = {
   audit: 'lib_opname_audit_v3',
   theme: 'lib_opname_theme_v1',
   sidebarCollapsed: 'lib_opname_sidebar_v1',
+  bomRecipes: 'lib_opname_bom_v1',
+  bomMeta: 'lib_opname_bom_meta_v1',
+  esbSales: 'lib_opname_esb_sales_v1',
+  esbSalesMeta: 'lib_opname_esb_sales_meta_v1',
+  bomManualLinks: 'lib_opname_bom_links_v1',
 };
 
 function readJson<T>(key: string, fallback: T): T {
@@ -58,6 +74,8 @@ const VIEW_LABELS: Record<AppView, string> = {
   bahan: 'Master Bahan',
   transaksi: 'Transaksi',
   opname: 'Stok Opname',
+  resep: 'Resep & BOM',
+  esb_sync: 'ESB Sync',
   audit: 'Audit AI',
 };
 
@@ -74,6 +92,21 @@ export default function App() {
   );
   const [auditReport, setAuditReport] = useState<AuditReport | null>(() =>
     readJson<AuditReport | null>(STORAGE_KEYS.audit, null)
+  );
+  const [bomRecipes, setBomRecipes] = useState<BomRecipe[]>(() =>
+    readJson<BomRecipe[]>(STORAGE_KEYS.bomRecipes, [])
+  );
+  const [bomMeta, setBomMeta] = useState<BomImportMeta | null>(() =>
+    readJson<BomImportMeta | null>(STORAGE_KEYS.bomMeta, null)
+  );
+  const [esbSalesItems, setEsbSalesItems] = useState<EsbSalesMenuItem[]>(() =>
+    readJson<EsbSalesMenuItem[]>(STORAGE_KEYS.esbSales, [])
+  );
+  const [esbSalesMeta, setEsbSalesMeta] = useState<EsbSalesImportMeta | null>(() =>
+    readJson<EsbSalesImportMeta | null>(STORAGE_KEYS.esbSalesMeta, null)
+  );
+  const [bomManualLinks, setBomManualLinks] = useState<Record<string, string>>(() =>
+    readJson<Record<string, string>>(STORAGE_KEYS.bomManualLinks, {})
   );
   const [isDark, setIsDark] = useState<boolean>(() => {
     try {
@@ -150,6 +183,54 @@ export default function App() {
     }
   }, [sidebarCollapsed]);
 
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.bomRecipes, JSON.stringify(bomRecipes));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [bomRecipes]);
+
+  useEffect(() => {
+    try {
+      if (bomMeta) {
+        window.localStorage.setItem(STORAGE_KEYS.bomMeta, JSON.stringify(bomMeta));
+      } else {
+        window.localStorage.removeItem(STORAGE_KEYS.bomMeta);
+      }
+    } catch {
+      // Ignore quota errors
+    }
+  }, [bomMeta]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.esbSales, JSON.stringify(esbSalesItems));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [esbSalesItems]);
+
+  useEffect(() => {
+    try {
+      if (esbSalesMeta) {
+        window.localStorage.setItem(STORAGE_KEYS.esbSalesMeta, JSON.stringify(esbSalesMeta));
+      } else {
+        window.localStorage.removeItem(STORAGE_KEYS.esbSalesMeta);
+      }
+    } catch {
+      // Ignore quota errors
+    }
+  }, [esbSalesMeta]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STORAGE_KEYS.bomManualLinks, JSON.stringify(bomManualLinks));
+    } catch {
+      // Ignore quota errors
+    }
+  }, [bomManualLinks]);
+
   // Check backend engine capability once on mount
   useEffect(() => {
     let active = true;
@@ -208,6 +289,11 @@ export default function App() {
     [dismissToast]
   );
 
+  const gapAnalysis = useMemo(
+    () => analyzeBomGaps(bomRecipes, esbSalesItems, bomManualLinks),
+    [bomRecipes, esbSalesItems, bomManualLinks]
+  );
+
   const navBadges = useMemo(() => {
     let urgent = 0;
     let check = 0;
@@ -216,8 +302,8 @@ export default function App() {
       if (s === 'habis' || s === 'menipis') urgent += 1;
       else if (s === 'perlu_cek') check += 1;
     }
-    return { urgent, check };
-  }, [ingredients]);
+    return { urgent, check, unlinked: gapAnalysis.riskyItems.length };
+  }, [ingredients, gapAnalysis.riskyItems.length]);
 
   const editingIngredient = useMemo(() => {
     if (drawer.kind !== 'ingredient_form' || !drawer.ingredientId) return null;
@@ -266,19 +352,47 @@ export default function App() {
     });
   };
 
+  const handleUpdatePrice = (id: string, newUnitCost: number) => {
+    const target = ingredients.find((i) => i.id === id);
+    if (!target || target.unitCost === newUnitCost) return;
+    const nowIso = new Date().toISOString();
+    setIngredients((prev) =>
+      prev.map((item) =>
+        item.id === id ? { ...item, unitCost: newUnitCost, lastUpdatedAt: nowIso } : item
+      )
+    );
+    pushToast({
+      variant: 'success',
+      title: 'Harga satuan diperbarui',
+      description: `${target.name}: ${formatCurrency(newUnitCost)} / ${target.unit}`,
+    });
+  };
+
   const handleRecordTransaction = (payload: {
     ingredientId: string;
     type: TransactionType;
     quantity: number;
     staffName: string;
     notes: string;
+    dateIso?: string;
   }): { ok: boolean; error?: string } => {
-    const res = applyTransaction(ingredients, payload);
+    const res = applyTransaction(ingredients, {
+      ingredientId: payload.ingredientId,
+      type: payload.type,
+      quantity: payload.quantity,
+      staffName: payload.staffName,
+      notes: payload.notes,
+      createdAt: payload.dateIso,
+    });
     if ('error' in res) {
       return { ok: false, error: res.error };
     }
     setIngredients(res.ingredients);
-    setTransactions((prev) => [res.transaction, ...prev]);
+    setTransactions((prev) =>
+      [res.transaction, ...prev].sort(
+        (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+      )
+    );
     pushToast({
       variant: 'success',
       title:
@@ -322,14 +436,79 @@ export default function App() {
     });
   };
 
+  const handleImportBom = (recipes: BomRecipe[], meta: BomImportMeta) => {
+    setBomRecipes(recipes);
+    setBomMeta(meta);
+    pushToast({
+      variant: 'success',
+      title: 'Master BOM berhasil di-import',
+      description: `${meta.recipeCount} resep (${meta.menuCount} Menu, ${meta.assemblyCount} Assembly, ${meta.disassemblyCount} Disassembly).`,
+    });
+  };
+
+  const handleClearBom = () => {
+    setBomRecipes([]);
+    setBomMeta(null);
+    pushToast({
+      variant: 'info',
+      title: 'Data Master BOM dihapus',
+      description: 'Upload file baru kapan saja di tab ESB Sync.',
+    });
+  };
+
+  const handleImportSales = (items: EsbSalesMenuItem[], meta: EsbSalesImportMeta) => {
+    setEsbSalesItems(items);
+    setEsbSalesMeta(meta);
+    pushToast({
+      variant: 'success',
+      title: 'Sales Menu Recap di-import',
+      description: `${meta.menuCount} menu unik (${meta.totalQtySold} porsi terjual) siap dianalisis.`,
+    });
+  };
+
+  const handleClearSales = () => {
+    setEsbSalesItems([]);
+    setEsbSalesMeta(null);
+    pushToast({
+      variant: 'info',
+      title: 'Data laporan penjualan dihapus',
+    });
+  };
+
+  const handleSetManualLink = (salesMenuName: string, recipeId: string) => {
+    const key = getSalesMenuLinkKey(salesMenuName);
+    const recipe = bomRecipes.find((r) => r.id === recipeId);
+    setBomManualLinks((prev) => ({ ...prev, [key]: recipeId }));
+    pushToast({
+      variant: 'success',
+      title: 'Menu berhasil dihubungkan',
+      description: recipe ? `${salesMenuName} → ${recipe.name}` : salesMenuName,
+    });
+  };
+
+  const handleRemoveManualLink = (salesMenuName: string) => {
+    const key = getSalesMenuLinkKey(salesMenuName);
+    setBomManualLinks((prev) => {
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    pushToast({
+      variant: 'info',
+      title: 'Tautan manual diputus',
+      description: salesMenuName,
+    });
+  };
+
   const handleRunAudit = useCallback(async () => {
     setIsScanningAudit(true);
     const kpis = calculateKPIs(ingredients, transactions);
+    const bomSnapshot = buildBomAuditSnapshot(bomRecipes, esbSalesItems, bomManualLinks);
     try {
       const response = await fetch('/api/audit', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ingredients, transactions, kpis }),
+        body: JSON.stringify({ ingredients, transactions, kpis, bomSnapshot }),
       });
 
       if (response.ok) {
@@ -352,7 +531,7 @@ export default function App() {
 
       // Brief delay so skeleton loader reads naturally on Smart Local fallback
       await new Promise((r) => window.setTimeout(r, 420));
-      const localReport = runLocalAudit(ingredients, transactions);
+      const localReport = runLocalAudit(ingredients, transactions, new Date().toISOString(), bomSnapshot);
       setEngineMode('smart_local');
       setAuditReport(localReport);
       pushToast({
@@ -362,7 +541,7 @@ export default function App() {
       });
     } catch {
       await new Promise((r) => window.setTimeout(r, 380));
-      const localReport = runLocalAudit(ingredients, transactions);
+      const localReport = runLocalAudit(ingredients, transactions, new Date().toISOString(), bomSnapshot);
       setEngineMode('smart_local');
       setAuditReport(localReport);
       pushToast({
@@ -373,7 +552,7 @@ export default function App() {
     } finally {
       setIsScanningAudit(false);
     }
-  }, [ingredients, transactions, pushToast]);
+  }, [ingredients, transactions, bomRecipes, esbSalesItems, bomManualLinks, pushToast]);
 
   const handleToggleChecklist = (itemId: string) => {
     setAuditReport((prev) => {
@@ -396,6 +575,8 @@ export default function App() {
       });
     } else if (finding.actionType === 'opname') {
       setActiveView('opname');
+    } else if (finding.actionType === 'bom_sync') {
+      setActiveView('esb_sync');
     } else {
       setActiveView('transaksi');
     }
@@ -418,6 +599,7 @@ export default function App() {
         engineMode={engineMode}
         urgentCount={navBadges.urgent}
         checkCount={navBadges.check}
+        unlinkedCount={navBadges.unlinked}
         onOpenSearch={() => setCommandOpen(true)}
       />
 
@@ -502,11 +684,13 @@ export default function App() {
           {activeView === 'bahan' && (
             <BahanView
               ingredients={ingredients}
+              transactions={transactions}
               onAddIngredient={() => setDrawer({ kind: 'ingredient_form' })}
               onEditIngredient={(item) =>
                 setDrawer({ kind: 'ingredient_form', ingredientId: item.id })
               }
               onQuickTransaction={(id, type) => openQuickTx(id, type)}
+              onUpdatePrice={handleUpdatePrice}
               onOpenShare={() => setShareOpen(true)}
             />
           )}
@@ -534,11 +718,43 @@ export default function App() {
             />
           )}
 
+          {activeView === 'resep' && (
+            <ResepBomView
+              recipes={bomRecipes}
+              gapAnalysis={gapAnalysis}
+              hasSalesData={esbSalesItems.length > 0}
+              onGoToEsbSync={() => setActiveView('esb_sync')}
+            />
+          )}
+
+          {activeView === 'esb_sync' && (
+            <EsbSyncView
+              recipes={bomRecipes}
+              bomMeta={bomMeta}
+              salesItems={esbSalesItems}
+              salesMeta={esbSalesMeta}
+              manualLinks={bomManualLinks}
+              gapAnalysis={gapAnalysis}
+              onImportBom={handleImportBom}
+              onClearBom={handleClearBom}
+              onImportSales={handleImportSales}
+              onClearSales={handleClearSales}
+              onSetManualLink={handleSetManualLink}
+              onRemoveManualLink={handleRemoveManualLink}
+              onNavigateToRecipes={() => setActiveView('resep')}
+              onErrorToast={(title, description) =>
+                pushToast({ variant: 'error', title, description })
+              }
+            />
+          )}
+
           {activeView === 'audit' && (
             <AuditView
               report={auditReport}
               isScanning={isScanningAudit}
               engineMode={engineMode}
+              bomRecipeCount={bomRecipes.length}
+              unlinkedMenuCount={gapAnalysis.riskyItems.length}
               onRunAudit={handleRunAudit}
               onToggleChecklist={handleToggleChecklist}
               onFindingAction={handleFindingAction}

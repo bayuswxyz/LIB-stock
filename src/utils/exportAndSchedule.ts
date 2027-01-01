@@ -2,7 +2,11 @@ import * as XLSX from 'xlsx';
 import type { Ingredient, Transaction } from '../types/inventory';
 import {
   escapeCsvCell,
+  formatCurrency,
+  formatDateShort,
+  formatDateTimeId,
   formatStockWithUnit,
+  getLastFlowDates,
   getStatusLabel,
   getStockStatus,
 } from './inventoryLogic';
@@ -73,6 +77,7 @@ export interface ShoppingItem {
   ingredient: Ingredient;
   status: 'habis' | 'menipis' | 'perlu_cek';
   suggestedOrderQty: number;
+  estimatedCostIdr: number;
   reason: string;
 }
 
@@ -81,6 +86,7 @@ export function getShoppingList(ingredients: Ingredient[]): {
   menipis: ShoppingItem[];
   perluCek: ShoppingItem[];
   totalToBuy: number;
+  totalEstimatedCostIdr: number;
 } {
   const habis: ShoppingItem[] = [];
   const menipis: ShoppingItem[] = [];
@@ -100,12 +106,14 @@ export function getShoppingList(ingredients: Ingredient[]): {
         : Math.max(0.5, Number(rawTarget.toFixed(1)))
       ).toFixed(2)
     );
+    const estimatedCostIdr = Math.round(suggestedOrderQty * Math.max(0, item.unitCost));
 
     if (status === 'habis') {
       habis.push({
         ingredient: item,
         status,
         suggestedOrderQty,
+        estimatedCostIdr,
         reason: 'Habis (0)',
       });
     } else if (status === 'menipis') {
@@ -113,6 +121,7 @@ export function getShoppingList(ingredients: Ingredient[]): {
         ingredient: item,
         status,
         suggestedOrderQty,
+        estimatedCostIdr,
         reason: `Sisa ${item.note || formatStockWithUnit(item.stock, item.unit)}`,
       });
     } else {
@@ -120,6 +129,7 @@ export function getShoppingList(ingredients: Ingredient[]): {
         ingredient: item,
         status,
         suggestedOrderQty,
+        estimatedCostIdr,
         reason: item.note || 'Belum ada angka — cek fisik',
       });
     }
@@ -129,11 +139,17 @@ export function getShoppingList(ingredients: Ingredient[]): {
   menipis.sort((a, b) => a.ingredient.name.localeCompare(b.ingredient.name, 'id'));
   perluCek.sort((a, b) => a.ingredient.name.localeCompare(b.ingredient.name, 'id'));
 
+  const totalEstimatedCostIdr = [...habis, ...menipis].reduce(
+    (sum, entry) => sum + entry.estimatedCostIdr,
+    0
+  );
+
   return {
     habis,
     menipis,
     perluCek,
     totalToBuy: habis.length + menipis.length,
+    totalEstimatedCostIdr,
   };
 }
 
@@ -159,14 +175,18 @@ export function buildWhatsAppMessage(
     `Jadwal Rutin: Setiap Selasa & Jumat`,
     ``,
     `Ringkasan: ${ingredients.length} item | ${list.habis.length} Habis | ${list.menipis.length} Menipis | ${list.perluCek.length} Cek Fisik`,
+    `Estimasi Total Belanja: *${formatCurrency(list.totalEstimatedCostIdr)}*`,
     ``,
   ];
 
   if (list.habis.length > 0) {
     lines.push(`*WAJIB BELI — HABIS (${list.habis.length})*`);
     list.habis.forEach((s, i) => {
+      const priceText = s.ingredient.unitCost > 0
+        ? ` | ${formatCurrency(s.ingredient.unitCost)}/${s.ingredient.unit} (Est. ${formatCurrency(s.estimatedCostIdr)})`
+        : '';
       lines.push(
-        `${i + 1}. ${s.ingredient.name} — stok 0 | Saran beli: ${formatStockWithUnit(s.suggestedOrderQty, s.ingredient.unit)}`
+        `${i + 1}. ${s.ingredient.name} — stok 0 | Saran beli: ${formatStockWithUnit(s.suggestedOrderQty, s.ingredient.unit)}${priceText}`
       );
     });
     lines.push(``);
@@ -175,8 +195,11 @@ export function buildWhatsAppMessage(
   if (list.menipis.length > 0) {
     lines.push(`*PERLU BELI — MENIPIS (${list.menipis.length})*`);
     list.menipis.forEach((s, i) => {
+      const priceText = s.ingredient.unitCost > 0
+        ? ` | ${formatCurrency(s.ingredient.unitCost)}/${s.ingredient.unit} (Est. ${formatCurrency(s.estimatedCostIdr)})`
+        : '';
       lines.push(
-        `${i + 1}. ${s.ingredient.name} (${s.ingredient.note || formatStockWithUnit(s.ingredient.stock, s.ingredient.unit)}) | Saran beli: ${formatStockWithUnit(s.suggestedOrderQty, s.ingredient.unit)}`
+        `${i + 1}. ${s.ingredient.name} (${s.ingredient.note || formatStockWithUnit(s.ingredient.stock, s.ingredient.unit)}) | Saran beli: ${formatStockWithUnit(s.suggestedOrderQty, s.ingredient.unit)}${priceText}`
       );
     });
     lines.push(``);
@@ -196,7 +219,8 @@ export function buildWhatsAppMessage(
     sorted.forEach((item, i) => {
       const status = getStatusLabel(getStockStatus(item));
       const qtyText = item.note ? item.note : formatStockWithUnit(item.stock, item.unit);
-      lines.push(`${i + 1}. ${item.name} — ${qtyText} [${status}]`);
+      const unitPrice = item.unitCost > 0 ? ` · ${formatCurrency(item.unitCost)}/${item.unit}` : '';
+      lines.push(`${i + 1}. ${item.name} — ${qtyText}${unitPrice} [${status}]`);
     });
     lines.push(``);
   }
@@ -224,7 +248,7 @@ export function getWhatsAppUrl(message: string, rawPhone?: string): string {
   return phone ? `https://wa.me/${phone}?text=${encoded}` : `https://wa.me/?text=${encoded}`;
 }
 
-export function ingredientsToCsv(ingredients: Ingredient[]): string {
+export function ingredientsToCsv(ingredients: Ingredient[], transactions: Transaction[] = []): string {
   const headers = [
     'SKU',
     'Nama Item',
@@ -234,12 +258,16 @@ export function ingredientsToCsv(ingredients: Ingredient[]): string {
     'Stok Numerik',
     'Jumlah di Catatan',
     'Batas Minimum',
+    'Harga / Satuan (IDR)',
+    'Tgl Masuk Terakhir',
+    'Tgl Keluar Terakhir',
     'Status',
     'Supplier',
     'Nilai Estimasi (IDR)',
   ];
   const rows = ingredients.map((item) => {
     const status = getStockStatus(item);
+    const flow = getLastFlowDates(item, transactions);
     return [
       item.sku,
       item.name,
@@ -249,6 +277,9 @@ export function ingredientsToCsv(ingredients: Ingredient[]): string {
       item.stock,
       item.note || formatStockWithUnit(item.stock, item.unit),
       item.minStock,
+      item.unitCost,
+      formatDateShort(flow.lastInAt),
+      formatDateShort(flow.lastOutAt),
       getStatusLabel(status),
       item.supplier,
       Math.round(Math.max(0, item.stock) * item.unitCost),
@@ -269,6 +300,8 @@ export function shoppingListToCsv(ingredients: Ingredient[], schedule: NextPurch
     'Stok Saat Ini / Catatan',
     'Batas Minimum',
     'Saran Qty Beli',
+    'Harga / Satuan (IDR)',
+    'Est. Biaya Beli (IDR)',
     'Supplier',
   ];
   const rows = combined.map((s) => [
@@ -280,6 +313,8 @@ export function shoppingListToCsv(ingredients: Ingredient[], schedule: NextPurch
     s.ingredient.note || formatStockWithUnit(s.ingredient.stock, s.ingredient.unit),
     s.ingredient.minStock,
     s.suggestedOrderQty,
+    s.ingredient.unitCost,
+    s.estimatedCostIdr,
     s.ingredient.supplier,
   ]);
   return [headers, ...rows].map((r) => r.map(escapeCsvCell).join(',')).join('\n');
@@ -305,19 +340,25 @@ export function downloadExcelWorkbook(
   const wb = XLSX.utils.book_new();
 
   // Sheet 1: Full Opname Bahan Baku
-  const opnameRows = ingredients.map((item) => ({
-    SKU: item.sku,
-    'Nama Item': item.name,
-    Kategori: item.category,
-    'Lokasi Simpan': item.storage,
-    'Satuan': item.unit,
-    'Stok Numerik': item.stock,
-    'Jumlah di Catatan': item.note || formatStockWithUnit(item.stock, item.unit),
-    'Batas Minimum': item.minStock,
-    Status: getStatusLabel(getStockStatus(item)),
-    Supplier: item.supplier,
-    'Estimasi Nilai (Rp)': Math.round(Math.max(0, item.stock) * item.unitCost),
-  }));
+  const opnameRows = ingredients.map((item) => {
+    const flow = getLastFlowDates(item, transactions);
+    return {
+      SKU: item.sku,
+      'Nama Item': item.name,
+      Kategori: item.category,
+      'Lokasi Simpan': item.storage,
+      'Satuan': item.unit,
+      'Stok Numerik': item.stock,
+      'Jumlah di Catatan': item.note || formatStockWithUnit(item.stock, item.unit),
+      'Batas Minimum': item.minStock,
+      'Harga / Satuan (Rp)': item.unitCost,
+      'Tgl Masuk Terakhir': formatDateShort(flow.lastInAt),
+      'Tgl Keluar Terakhir': formatDateShort(flow.lastOutAt),
+      Status: getStatusLabel(getStockStatus(item)),
+      Supplier: item.supplier,
+      'Estimasi Nilai (Rp)': Math.round(Math.max(0, item.stock) * item.unitCost),
+    };
+  });
   const wsOpname = XLSX.utils.json_to_sheet(opnameRows);
   wsOpname['!cols'] = [
     { wch: 10 },
@@ -328,6 +369,9 @@ export function downloadExcelWorkbook(
     { wch: 12 },
     { wch: 28 },
     { wch: 13 },
+    { wch: 18 },
+    { wch: 18 },
+    { wch: 18 },
     { wch: 16 },
     { wch: 20 },
     { wch: 18 },
@@ -336,7 +380,7 @@ export function downloadExcelWorkbook(
 
   // Sheet 2: Daftar Beli Selasa & Jumat
   const list = getShoppingList(ingredients);
-  const buyRows = [...list.habis, ...list.menipis, ...list.perluCek].map((s) => ({
+  const buyRows: Array<Record<string, string | number>> = [...list.habis, ...list.menipis, ...list.perluCek].map((s) => ({
     'Jadwal Beli': schedule.formattedDate,
     Prioritas:
       s.status === 'habis' ? 'HABIS (WAJIB BELI)' : s.status === 'menipis' ? 'MENIPIS (BELI)' : 'CEK FISIK DULU',
@@ -346,35 +390,58 @@ export function downloadExcelWorkbook(
     'Stok / Catatan': s.ingredient.note || formatStockWithUnit(s.ingredient.stock, s.ingredient.unit),
     'Batas Minimum': s.ingredient.minStock,
     'Saran Qty Beli': s.suggestedOrderQty,
+    'Harga / Satuan (Rp)': s.ingredient.unitCost,
+    'Est. Biaya Beli (Rp)': s.estimatedCostIdr,
     Supplier: s.ingredient.supplier,
   }));
+  if (buyRows.length > 0) {
+    buyRows.push({
+      'Jadwal Beli': '',
+      Prioritas: 'TOTAL (HABIS + MENIPIS)',
+      'Nama Item': '',
+      Kategori: '',
+      Satuan: '',
+      'Stok / Catatan': '',
+      'Batas Minimum': '',
+      'Saran Qty Beli': '',
+      'Harga / Satuan (Rp)': '',
+      'Est. Biaya Beli (Rp)': list.totalEstimatedCostIdr,
+      Supplier: '',
+    });
+  }
   const wsBuy = XLSX.utils.json_to_sheet(buyRows.length > 0 ? buyRows : [{ Info: 'Semua stok di atas batas minimum.' }]);
   wsBuy['!cols'] = [
     { wch: 24 },
-    { wch: 20 },
+    { wch: 22 },
     { wch: 30 },
     { wch: 22 },
     { wch: 10 },
     { wch: 26 },
     { wch: 13 },
     { wch: 14 },
+    { wch: 18 },
+    { wch: 18 },
     { wch: 20 },
   ];
   XLSX.utils.book_append_sheet(wb, wsBuy, `Beli ${schedule.dayName}`);
 
   // Sheet 3: Riwayat Transaksi
-  const txRows = transactions.map((tx) => ({
-    Waktu: tx.createdAt,
-    'Nama Item': tx.ingredientName,
-    Tipe: tx.type.toUpperCase(),
-    Perubahan: tx.delta,
-    Satuan: tx.unit,
-    'Stok Sebelum': tx.stockBefore,
-    'Stok Sesudah': tx.stockAfter,
-    'Nilai (Rp)': tx.valueIdr,
-    PIC: tx.staffName,
-    Catatan: tx.notes,
-  }));
+  const txRows = transactions.map((tx) => {
+    const dt = formatDateTimeId(tx.createdAt);
+    return {
+      Tanggal: dt.date,
+      Jam: dt.time,
+      'Nama Item': tx.ingredientName,
+      Tipe: tx.type.toUpperCase(),
+      Perubahan: tx.delta,
+      Satuan: tx.unit,
+      'Stok Sebelum': tx.stockBefore,
+      'Stok Sesudah': tx.stockAfter,
+      'Nilai (Rp)': tx.valueIdr,
+      PIC: tx.staffName,
+      Catatan: tx.notes,
+    };
+  });
   const wsTx = XLSX.utils.json_to_sheet(txRows);
   XLSX.utils.book_append_sheet(wb, wsTx, 'Transaksi');
 

@@ -2,6 +2,7 @@ import type {
   AuditChecklistItem,
   AuditFinding,
   AuditReport,
+  BomAuditSnapshot,
   Ingredient,
   IngredientCategory,
   StockStatus,
@@ -81,6 +82,104 @@ export function formatRelativeTime(isoDate: string, nowMs = Date.now()): string 
   if (diffDays === 1) return 'Kemarin';
   if (diffDays < 7) return `${diffDays} hari lalu`;
   return new Intl.DateTimeFormat('id-ID', { day: 'numeric', month: 'short' }).format(new Date(ts));
+}
+
+/** Formats a Date or ISO string into local YYYY-MM-DD suitable for <input type="date">. */
+export function toDateInputValue(value: Date | string = new Date()): string {
+  const d = typeof value === 'string' ? new Date(value) : value;
+  if (!Number.isFinite(d.getTime())) return '';
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+/** Converts a local YYYY-MM-DD date string to an ISO timestamp preserving local time-of-day. */
+export function dateInputToIso(dateStr: string, referenceNow = new Date()): string {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  if (!match) return referenceNow.toISOString();
+  const year = Number(match[1]);
+  const month = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const combined = new Date(
+    year,
+    month,
+    day,
+    referenceNow.getHours(),
+    referenceNow.getMinutes(),
+    referenceNow.getSeconds(),
+    0
+  );
+  return Number.isFinite(combined.getTime()) ? combined.toISOString() : referenceNow.toISOString();
+}
+
+export function formatDateShort(isoDate?: string): string {
+  if (!isoDate) return '—';
+  const d = new Date(isoDate);
+  if (!Number.isFinite(d.getTime())) return '—';
+  return new Intl.DateTimeFormat('id-ID', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+  }).format(d);
+}
+
+export function formatDateTimeId(isoDate: string): { date: string; time: string } {
+  const d = new Date(isoDate);
+  if (!Number.isFinite(d.getTime())) return { date: '—', time: '' };
+  return {
+    date: new Intl.DateTimeFormat('id-ID', {
+      day: 'numeric',
+      month: 'short',
+      year: 'numeric',
+    }).format(d),
+    time: new Intl.DateTimeFormat('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+    }).format(d),
+  };
+}
+
+/** Inclusive local YYYY-MM-DD date-range filter for transactions. */
+export function filterTransactionsByDateRange(
+  transactions: Transaction[],
+  fromDate: string,
+  toDate: string
+): Transaction[] {
+  const from = fromDate.trim();
+  const to = toDate.trim();
+  if (!from && !to) return transactions;
+  return transactions.filter((tx) => {
+    const key = toDateInputValue(tx.createdAt);
+    if (!key) return false;
+    if (from && key < from) return false;
+    if (to && key > to) return false;
+    return true;
+  });
+}
+
+/** Computes latest incoming & outgoing dates per ingredient from transaction history. */
+export function getLastFlowDates(
+  ingredient: Pick<Ingredient, 'id' | 'lastInAt' | 'lastOutAt'>,
+  transactions: Transaction[]
+): { lastInAt?: string; lastOutAt?: string } {
+  let lastInAt = ingredient.lastInAt;
+  let lastOutAt = ingredient.lastOutAt;
+  for (const tx of transactions) {
+    if (tx.ingredientId !== ingredient.id) continue;
+    const txTime = new Date(tx.createdAt).getTime();
+    if (!Number.isFinite(txTime)) continue;
+    if (tx.type === 'masuk') {
+      if (!lastInAt || txTime > new Date(lastInAt).getTime()) {
+        lastInAt = tx.createdAt;
+      }
+    } else if (tx.type === 'keluar' || tx.type === 'waste') {
+      if (!lastOutAt || txTime > new Date(lastOutAt).getTime()) {
+        lastOutAt = tx.createdAt;
+      }
+    }
+  }
+  return { lastInAt, lastOutAt };
 }
 
 export interface InventoryKPIs {
@@ -213,6 +312,16 @@ export function applyTransaction(
     ...target,
     stock: stockAfter,
     lastUpdatedAt: nowIso,
+    lastInAt:
+      input.type === 'masuk' &&
+      (!target.lastInAt || new Date(nowIso).getTime() >= new Date(target.lastInAt).getTime())
+        ? nowIso
+        : target.lastInAt,
+    lastOutAt:
+      (input.type === 'keluar' || input.type === 'waste') &&
+      (!target.lastOutAt || new Date(nowIso).getTime() >= new Date(target.lastOutAt).getTime())
+        ? nowIso
+        : target.lastOutAt,
   };
 
   const transaction: Transaction = {
@@ -315,19 +424,23 @@ export function escapeCsvCell(value: string | number): string {
 }
 
 export function transactionsToCsv(transactions: Transaction[]): string {
-  const headers = ['Waktu', 'Bahan Baku', 'Tipe', 'Delta', 'Satuan', 'Stok Sebelum', 'Stok Sesudah', 'Nilai (IDR)', 'PIC', 'Catatan'];
-  const rows = transactions.map((tx) => [
-    tx.createdAt,
-    tx.ingredientName,
-    tx.type.toUpperCase(),
-    tx.delta,
-    tx.unit,
-    tx.stockBefore,
-    tx.stockAfter,
-    tx.valueIdr,
-    tx.staffName,
-    tx.notes,
-  ]);
+  const headers = ['Tanggal', 'Jam', 'Bahan Baku', 'Tipe', 'Delta', 'Satuan', 'Stok Sebelum', 'Stok Sesudah', 'Nilai (IDR)', 'PIC', 'Catatan'];
+  const rows = transactions.map((tx) => {
+    const dt = formatDateTimeId(tx.createdAt);
+    return [
+      dt.date,
+      dt.time,
+      tx.ingredientName,
+      tx.type.toUpperCase(),
+      tx.delta,
+      tx.unit,
+      tx.stockBefore,
+      tx.stockAfter,
+      tx.valueIdr,
+      tx.staffName,
+      tx.notes,
+    ];
+  });
 
   return [headers, ...rows].map((r) => r.map(escapeCsvCell).join(',')).join('\n');
 }
@@ -339,7 +452,8 @@ export function transactionsToCsv(transactions: Transaction[]): string {
 export function runLocalAudit(
   ingredients: Ingredient[],
   transactions: Transaction[],
-  nowIso = new Date().toISOString()
+  nowIso = new Date().toISOString(),
+  bomSnapshot?: BomAuditSnapshot
 ): AuditReport {
   const kpis = calculateKPIs(ingredients, transactions, new Date(nowIso).getTime());
   const findings: AuditFinding[] = [];
@@ -456,6 +570,54 @@ export function runLocalAudit(
     });
   }
 
+  if (bomSnapshot && bomSnapshot.unlinkedSalesMenus.length > 0) {
+    const topUnlinked = bomSnapshot.unlinkedSalesMenus.slice(0, 3);
+    const totalRiskyQty = bomSnapshot.unlinkedSalesMenus.reduce((s, m) => s + m.qtySold, 0);
+    const previewNames = topUnlinked
+      .map((m) =>
+        m.suggestedRecipeName
+          ? `${m.menuName} (mirip ${m.suggestedRecipeName})`
+          : m.menuName
+      )
+      .join(', ');
+    findings.push({
+      id: 'find-bom-unlinked',
+      severity: totalRiskyQty >= 50 || bomSnapshot.unlinkedSalesMenus.length >= 3 ? 'MERAH' : 'KUNING',
+      title: `${bomSnapshot.unlinkedSalesMenus.length} menu terjual berisiko belum memotong stok BOM`,
+      problem: `Ditemukan perbedaan nama / belum ter-mapping pada ${formatNumber(totalRiskyQty)} porsi terjual: ${previewNames}.`,
+      impact: 'Penjualan kasir ESB POS berpotensi tidak memotong stok bahan baku otomatis sehingga memicu selisih opname dan kebocoran stok tersembunyi.',
+      recommendation: 'Buka tab ESB Sync dan hubungkan manual menu kasir ke resep BOM terkait agar pemotongan stok akurat.',
+      relatedIngredientIds: [],
+      actionType: 'bom_sync',
+    });
+    checklist.push({
+      id: 'chk-bom-link',
+      label: `Sinkronkan mapping ${bomSnapshot.unlinkedSalesMenus.length} menu ESB POS ke resep BOM di ESB Sync`,
+      priority: 'Tinggi',
+      completed: false,
+    });
+  }
+
+  if (bomSnapshot && bomSnapshot.missingBomCodeCount > 0) {
+    const names = bomSnapshot.missingBomCodeNames.slice(0, 3).join(', ');
+    findings.push({
+      id: 'find-bom-code',
+      severity: 'KUNING',
+      title: `${bomSnapshot.missingBomCodeCount} resep BOM belum memiliki Bom Code`,
+      problem: `Resep tanpa kode referensi ESB Core antara lain: ${names}${bomSnapshot.missingBomCodeCount > 3 ? ` dan ${bomSnapshot.missingBomCodeCount - 3} lainnya` : ''}.`,
+      impact: 'Menyulitkan pelacakan otomatis antar sistem ERP dan audit HPP bahan baku.',
+      recommendation: 'Lengkapi Bom Code di ESB Core lalu import ulang Master Bill of Material.',
+      relatedIngredientIds: [],
+      actionType: 'bom_sync',
+    });
+    checklist.push({
+      id: 'chk-bom-code',
+      label: `Lengkapi Bom Code untuk ${bomSnapshot.missingBomCodeCount} resep di ESB Core`,
+      priority: 'Sedang',
+      completed: false,
+    });
+  }
+
   if (checklist.length === 0) {
     checklist.push({
       id: 'chk-routine-fifo',
@@ -472,12 +634,19 @@ export function runLocalAudit(
     });
   }
 
+  const bomNote =
+    bomSnapshot && bomSnapshot.unlinkedSalesMenus.length > 0
+      ? ` Selain itu, ${bomSnapshot.unlinkedSalesMenus.length} menu terjual ESB POS berisiko belum memotong stok BOM.`
+      : bomSnapshot && bomSnapshot.totalRecipes > 0
+      ? ` ${bomSnapshot.totalRecipes} resep BOM telah diperiksa.`
+      : '';
+
   const summary =
     habisItems.length > 0
-      ? `Prioritas gudang: ${habisItems.length} bahan mentah habis dan ${menipisItems.length} menipis perlu segera di-restock. Nilai stok bahan mentah aktif ${formatCurrency(kpis.totalValueIdr)}.`
+      ? `Prioritas gudang: ${habisItems.length} bahan mentah habis dan ${menipisItems.length} menipis perlu segera di-restock. Nilai stok bahan mentah aktif ${formatCurrency(kpis.totalValueIdr)}.${bomNote}`
       : menipisItems.length > 0 || checkItems.length > 0
-      ? `Stok bahan mentah cukup terkendali dengan ${menipisItems.length} item perlu PO terjadwal dan ${checkItems.length} item menunggu opname fisik. Nilai stok aktif ${formatCurrency(kpis.totalValueIdr)}.`
-      : `Seluruh bahan mentah berada pada batas aman. Nilai stok aktif ${formatCurrency(kpis.totalValueIdr)}.`;
+      ? `Stok bahan mentah cukup terkendali dengan ${menipisItems.length} item perlu PO terjadwal dan ${checkItems.length} item menunggu opname fisik. Nilai stok aktif ${formatCurrency(kpis.totalValueIdr)}.${bomNote}`
+      : `Seluruh bahan mentah berada pada batas aman. Nilai stok aktif ${formatCurrency(kpis.totalValueIdr)}.${bomNote}`;
 
   return {
     id: `audit-local-${Date.now()}`,

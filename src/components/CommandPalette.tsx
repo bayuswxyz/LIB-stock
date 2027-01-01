@@ -3,7 +3,9 @@ import {
   ArrowDownLeft,
   ArrowRight,
   ArrowUpRight,
+  BookOpen,
   ClipboardList,
+  FileSpreadsheet,
   LayoutDashboard,
   Package,
   Plus,
@@ -133,6 +135,8 @@ export function CommandPalette({
     { id: 'bahan', label: 'Master Bahan', icon: Package },
     { id: 'transaksi', label: 'Riwayat Transaksi', icon: ArrowRight },
     { id: 'opname', label: 'Stok Opname Fisik', icon: ClipboardList },
+    { id: 'resep', label: 'Resep & BOM (ESB Core)', icon: BookOpen },
+    { id: 'esb_sync', label: 'ESB Sync & Gap Analysis', icon: FileSpreadsheet },
     { id: 'audit', label: 'Audit AI & Rekomendasi', icon: Sparkles },
   ].filter((n) => !query.trim() || n.label.toLowerCase().includes(query.trim().toLowerCase()));
 
