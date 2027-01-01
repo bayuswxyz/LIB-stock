@@ -1,0 +1,6 @@
+{
+  "name": "Kuroda Ops",
+  "description": "Sistem operasional inventaris, transaksi, opname, dan audit AI untuk dapur ramen modern.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
